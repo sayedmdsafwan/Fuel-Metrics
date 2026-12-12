@@ -12,13 +12,17 @@
 
 <br><br>
 
-<a href="https://github.com/sayedmdsafwan/Fuel-Metrics/releases/latest/download/app-debug.apk">
+<a href="https://github.com/sayedmdsafwan/Fuel-Metrics/releases/latest/download/FuelMetrics-release.apk">
   <img alt="Download the latest APK" src="https://img.shields.io/badge/%E2%AC%87%20Download%20APK-1F4E89?style=for-the-badge&logo=android&logoColor=white" height="42">
+</a>
+&nbsp;&nbsp;
+<a href="https://sayedmdsafwan.github.io/Fuel-Metrics/">
+  <img alt="Open Web App (PWA)" src="https://img.shields.io/badge/%F0%9F%8C%90%20Open%20Web%20App%20(PWA)-2F6F4E?style=for-the-badge&logo=googlechrome&logoColor=white" height="42">
 </a>
 
 <br>
 
-[All releases](https://github.com/sayedmdsafwan/Fuel-Metrics/releases) · [Report a bug](https://github.com/sayedmdsafwan/Fuel-Metrics/issues) · [Contributing](CONTRIBUTING.md)
+[Open Web App (PWA)](https://sayedmdsafwan.github.io/Fuel-Metrics/) · [All releases](https://github.com/sayedmdsafwan/Fuel-Metrics/releases) · [Report a bug](https://github.com/sayedmdsafwan/Fuel-Metrics/issues) · [Contributing](CONTRIBUTING.md)
 
 </div>
 
@@ -41,12 +45,16 @@ cannot send your data anywhere, because it never gets the permission to.
 
 ## 📲 Install
 
-1. Open the [latest APK](https://github.com/sayedmdsafwan/Fuel-Metrics/releases/latest/download/app-debug.apk) on your Android phone.
+### Option 1: Android APK (Signed Release)
+1. Open the [latest signed release APK](https://github.com/sayedmdsafwan/Fuel-Metrics/releases/latest/download/FuelMetrics-release.apk) on your Android phone.
 2. Open the downloaded file. If Android asks, allow **Install unknown apps** for your browser or file manager.
 3. Tap **Install**, then open **Fuel Metrics**.
 
-> It is a debug build published for easy testing, so Play Protect may show a warning.
+> This is a signed release build using the unified SafwanApps release certificate.
 > The app has no permissions, no internet access, and the full source is right here.
+
+### Option 2: Installable Web App (PWA)
+Open [Fuel Metrics Web App](https://sayedmdsafwan.github.io/Fuel-Metrics/) directly in any mobile or desktop browser and tap the **Install App** button at the bottom to install it offline on your home screen.
 
 ## 🚗 Features
 
