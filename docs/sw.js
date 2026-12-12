@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fuel-metrics-pwa-v1.3.1';
+const CACHE_NAME = 'fuel-metrics-pwa-v1.3.2';
 const ASSETS = ["./", "./index.html", "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png", "./app.js", "./style.css", "./fonts/manrope.woff2"];
 
 self.addEventListener('install', (event) => {
