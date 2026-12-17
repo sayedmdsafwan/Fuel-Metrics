@@ -99,9 +99,7 @@ new vehicle. If you have entries and haven't exported for seven days, a gentle i
 reminder appears on launch.
 
 ### Android integration
-Native **Save as** dialog for CSV export, the system file picker for import, a Back
-button that closes any open sheet, then returns to Home, before leaving the app, and a WebView that survives
-rotation and other configuration changes.
+Native **Save as** dialog for CSV export (written safely on a background thread with truncate-overwrite and process-death callback recovery), the system file picker for import, a Back button that closes any open sheet, then returns to Home, before leaving the app, and a WebView that survives rotation and renderer eviction cleanly.
 
 ## ⛽ How efficiency is calculated
 
@@ -111,7 +109,7 @@ Full-tank-to-full-tank is the only method that gives you a real number:
 2. For each entry the app tracks the odometer at the last full tank and the fuel added since then.
 3. An entry **counts** when it is a full tank, follows another full tank, and no fill in between was marked as missed.
 4. Efficiency for a counted entry = distance since the last full tank ÷ all fuel added since then — so partial fills in between are included correctly.
-5. Cost per distance for an entry = its total cost ÷ distance since the previous entry.
+5. Cost per distance for an entry = its total cost ÷ distance since the previous entry (entries marked *Missed a previous fill* are excluded so a missing fill-up doesn't skew averages).
 
 An entry shows **Not counted** with a reason when:
 
@@ -120,10 +118,11 @@ An entry shows **Not counted** with a reason when:
 | First entry of a vehicle | No distance to measure yet |
 | Marked *Missed a previous fill* | Distance and volume since the last full tank aren't reliable |
 | Not a full tank | A full tank is needed to know exactly how much fuel was used |
+| Odometer matches previous entry | Odometer matches the previous entry, so there's no distance to measure |
 | Previous fill was not a full tank | It can't be measured yet either |
 
 Efficiency is shown in `km/L`, `mi/L`, `km/gal` or `mi/gal`, depending on the vehicle's
-units. The overall average is **total counted distance ÷ total counted fuel** — the same
+units. Both overall and monthly averages use true weighted totals (**total counted distance ÷ total counted fuel**, and **total cost ÷ total counted distance**) — the same
 segments the individual entries used, which is more accurate than averaging percentages.
 
 ## 📊 Stats and charts
@@ -173,7 +172,7 @@ is accepted on import).
 **Import** merges into the current vehicle, or creates a new one from onboarding and the
 vehicle sheet. Two formats are recognised:
 
-1. **Fuelio-style CSV** (with `## Vehicle` and `## Log` sections) — declared units are converted to the vehicle's units automatically (km/mi, litres/US gallons/imperial gallons).
+1. **Fuelio-style CSV** (classic and v8+ exports with `## Vehicle` and `## Log` sections) — supports `VolumePrice` (unit price) + total `Price`, flexible headers (`Data`/`Date`, `Odo`/`Fuel`), locale decimal commas (e.g. `35,5`, `1,55`), and automatic unit conversion (km/mi, litres/US gallons/imperial gallons).
 2. **Simple CSV** with a header row — recognised columns: `type`, `odo`, `date`, `totalcost`, `volume`, `unitprice`, `notes`. Rows whose type isn't `fuel` are skipped.
 
 Date formats are detected automatically (including ambiguous day/month cases) and you're

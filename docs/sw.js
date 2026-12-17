@@ -10,7 +10,7 @@
  * Always bump `CACHE_NAME` whenever any file in `docs/` changes so returning PWA
  * users automatically evict stale caches on next visit.
  */
-const CACHE_NAME = 'fuel-metrics-pwa-v1.3.4';
+const CACHE_NAME = 'fuel-metrics-pwa-v1.3.2';
 const ASSETS = [
   './',
   './index.html',
@@ -25,7 +25,9 @@ const ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)).then(() => self.skipWaiting())
+    caches.open(CACHE_NAME)
+      .then((cache) => cache.addAll(ASSETS.map((u) => new Request(u, { cache: 'reload' }))))
+      .then(() => self.skipWaiting())
   );
 });
 
@@ -39,6 +41,8 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
   if (event.request.mode === 'navigate') {
     event.respondWith(
       fetch(event.request).then((resp) => {
@@ -60,7 +64,7 @@ self.addEventListener('fetch', (event) => {
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
         }
         return resp;
-      }).catch(() => caches.match('./index.html'));
+      }).catch(() => new Response('', { status: 503 }));
     })
   );
 });

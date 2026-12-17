@@ -22,7 +22,18 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const uuid = () => (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID()
   : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16); });
 const sum = (a, f) => a.reduce((s, x) => s + f(x), 0);
-const num = s => { if (s == null) return null; const t = String(s).trim(); return /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(t) ? parseFloat(t) : null; };
+const num = (s, commaDec = false) => {
+  if (s == null) return null;
+  const t = String(s).trim();
+  if (/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(t)) return parseFloat(t);
+  if (commaDec) {
+    if (/^[+-]?\d{1,3}(\.\d{3})+,\d+$/.test(t)) return parseFloat(t.replace(/\./g, '').replace(',', '.'));
+    if (/^[+-]?(\d+,\d+|,\d+)([eE][+-]?\d+)?$/.test(t)) return parseFloat(t.replace(',', '.'));
+  } else if (/^[+-]?(\d+,\d+|,\d+)$/.test(t) && !/^[+-]?[1-9]\d{0,2},\d{3}$/.test(t)) {
+    return parseFloat(t.replace(',', '.'));
+  }
+  return null;
+};
 const pad = n => String(n).padStart(2, '0');
 const isoFrom = (y, m, d) => `${String(y).padStart(4, '0')}-${pad(m)}-${pad(d)}`;
 const validYMD = (y, m, d) => { const t = new Date(Date.UTC(y, m - 1, d)); return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d; };
@@ -60,13 +71,14 @@ function computeDerived(entries) {
     // sits in between, distanceSinceLast measures only the last hop and that
     // partial fill's fuel is missing, which over-states efficiency.
     let distanceSinceFull = null, volumeSinceFull = null;
+    const isFirst = prev === null;
     if (prev) {
       const gap = e.odometer - prev.odometer;
-      if (gap > 0) { distanceSinceLast = gap; costPerKm = e.totalCost / gap; }
+      if (gap > 0) { distanceSinceLast = gap; costPerKm = e.missedPrevious ? null : e.totalCost / gap; }
     }
     if (e.missedPrevious) chainBroken = true;
     volSinceFull += e.volume;
-    if (distanceSinceLast != null && e.fullTank && !chainBroken && lastFullOdo != null) {
+    if (e.fullTank && !chainBroken && lastFullOdo != null) {
       const dsf = e.odometer - lastFullOdo;
       if (dsf > 0 && volSinceFull > 0) {
         efficiency = dsf / volSinceFull; qualifies = true;
@@ -76,15 +88,18 @@ function computeDerived(entries) {
     if (e.fullTank) { lastFullOdo = e.odometer; volSinceFull = 0; chainBroken = false; }
     prev = e;
     out.push({ entry: e, id: e.id, date: e.date, odometer: e.odometer, volume: e.volume, totalCost: e.totalCost, unitPrice: e.unitPrice,
-      fullTank: e.fullTank, missedPrevious: e.missedPrevious, notes: e.notes, distanceSinceLast, efficiency, costPerKm, qualifies,
+      fullTank: e.fullTank, missedPrevious: e.missedPrevious, notes: e.notes, isFirst, distanceSinceLast, efficiency, costPerKm, qualifies,
       distanceSinceFull, volumeSinceFull });
   }
   return out;
 }
+let _dRef = null, _dLen = -1, _dVal = null;
+const getDerived = entries => (_dRef === entries && _dLen === entries.length) ? _dVal : (_dRef = entries, _dLen = entries.length, _dVal = computeDerived(entries));
 function notCountedReason(e) {
-  if (e.distanceSinceLast == null) return "This is the first logged entry, so there's no distance to measure yet.";
+  if (e.isFirst) return "This is the first logged entry, so there's no distance to measure yet.";
   if (e.missedPrevious) return "Marked as a missed previous fill, so the distance/volume since the last full tank isn't reliable.";
   if (!e.fullTank) return 'Not a full tank — efficiency needs a full tank to know exactly how much fuel was used.';
+  if (e.distanceSinceLast == null) return "Odometer matches the previous entry, so there's no distance to measure.";
   return "The fill before this one wasn't a full tank (or was itself uncounted), so this one can't be measured yet either.";
 }
 
@@ -106,7 +121,13 @@ function demoState() {
 
 /* ---------- format ---------- */
 let S = emptyState();
-const fmtNum = (n, d = 1) => (n == null || !isFinite(n)) ? '—' : n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+const NF = new Map();
+const fmtNum = (n, d = 1) => {
+  if (n == null || !isFinite(n)) return '—';
+  let f = NF.get(d);
+  if (!f) { f = new Intl.NumberFormat('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }); NF.set(d, f); }
+  return f.format(n);
+};
 const fmtCur = n => (n == null || !isFinite(n)) ? '—' : `${S.settings.currency} ${fmtNum(n, 0)}`;
 const fmtDate = iso => {
   if (!iso) return '—'; const p = iso.split('-'); if (p.length !== 3) return iso; const [y, m, d] = p;
@@ -217,17 +238,30 @@ function buildEntriesFromCsv(text, tDist = 'km', tVol = 'l') {
   const isF = rows.some(r => (r[0] || '').trim().toLowerCase() === '## vehicle') && rows.some(r => (r[0] || '').trim().toLowerCase() === '## log');
   return isF ? parseFuelio(rows, tDist, tVol) : parseLegacy(rows);
 }
+function detectCommaDecimal(rows, cols) {
+  let commaHits = 0, dotHits = 0;
+  for (const row of rows) {
+    for (const ci of cols) {
+      const raw = valueAt(row, ci); if (raw == null) continue;
+      const t = raw.trim(); if (!t) continue;
+      if (/^[+-]?\d+\.\d+$/.test(t)) dotHits++;
+      else if ((/^[+-]?\d+,\d+$/.test(t) && !/^[+-]?[1-9]\d{0,2},\d{3}$/.test(t)) || /^[+-]?\d{1,3}(\.\d{3})+,\d+$/.test(t)) commaHits++;
+    }
+  }
+  return commaHits > 0 && dotHits === 0;
+}
 function parseLegacy(rows) {
   const h = rows[0].map(normHeader), ix = n => h.indexOf(n);
   const iType = ix('type'), iOdo = ix('odo'), iDate = ix('date'), iCost = ix('totalcost'), iVol = ix('volume'), iUP = ix('unitprice'), iNotes = ix('notes');
+  const dataRows = rows.slice(1), commaDec = detectCommaDecimal(dataRows, [iOdo, iCost, iVol, iUP].filter(i => i >= 0));
   const entries = []; let skippedType = 0, errors = 0;
-  const res = resolveDates(rows.slice(1).map(r => valueAt(r, iDate)).filter(x => x != null).map(x => x.trim()));
-  for (const row of rows.slice(1)) {
+  const res = resolveDates(dataRows.map(r => valueAt(r, iDate)).filter(x => x != null).map(x => x.trim()));
+  for (const row of dataRows) {
     if (row.every(c => c.trim() === '')) continue;
     const type = (valueAt(row, iType) ?? 'fuel').trim().toLowerCase();
     if (type !== 'fuel') { skippedType++; continue; }
-    const odo = num(valueAt(row, iOdo)), date = (valueAt(row, iDate) ?? '').trim(), cost = num(valueAt(row, iCost)), vol = num(valueAt(row, iVol));
-    const pUP = num(valueAt(row, iUP)), notes = (valueAt(row, iNotes) ?? '').trim(), pd = parseDate(date, res);
+    const odo = num(valueAt(row, iOdo), commaDec), date = (valueAt(row, iDate) ?? '').trim(), cost = num(valueAt(row, iCost), commaDec), vol = num(valueAt(row, iVol), commaDec);
+    const pUP = num(valueAt(row, iUP), commaDec), notes = (valueAt(row, iNotes) ?? '').trim(), pd = parseDate(date, res);
     if (!validBase(odo, vol, cost) || !pd) { errors++; continue; }
     const up = (pUP != null && isFinite(pUP) && pUP >= 0) ? pUP : cost / vol;
     if (!isFinite(up) || up < 0) { errors++; continue; }
@@ -252,26 +286,47 @@ function parseFuelio(rows, tDist, tVol) {
   const nonBlank = r => r.some(c => c.trim() !== '');
   if (hIdx < 0 || hIdx >= rows.length) return { entries: [], skippedType: 0, errors: 0, datesGuessed: false };
   const h = rows[hIdx].map(normHeader);
-  const iDate = h.indexOf('data'), iOdo = h.findIndex(x => x.startsWith('odo(')), iFuel = h.findIndex(x => x.startsWith('fuel(')),
-    iFull = h.indexOf('full'), iPrice = h.findIndex(x => x.startsWith('price')), iNotes = h.findIndex(x => x.startsWith('notes')), iMiss = h.indexOf('missed');
+  const iDate = h.findIndex(x => x === 'data' || x === 'date'),
+    iOdo = h.findIndex(x => x === 'odo' || x.startsWith('odo(')),
+    iFuel = h.findIndex(x => x === 'fuel' || x.startsWith('fuel(')),
+    iFull = h.indexOf('full'),
+    iPrice = h.findIndex(x => x.startsWith('price')),
+    iVolPrice = h.findIndex(x => x === 'volumeprice' || x.startsWith('volumeprice(')),
+    iNotes = h.findIndex(x => x.startsWith('notes')),
+    iMiss = h.indexOf('missed');
   if (iDate < 0 || iOdo < 0 || iFuel < 0) return { entries: [], skippedType: 0, errors: rows.slice(start).filter(nonBlank).length, datesGuessed: false };
   const logRows = []; for (const r of rows.slice(start)) { if ((r[0] || '').trim().startsWith('##')) break; logRows.push(r); }
+  const commaDec = detectCommaDecimal(logRows, [iOdo, iFuel, iPrice, iVolPrice].filter(i => i >= 0));
   const res = resolveDates(logRows.map(r => valueAt(r, iDate)).filter(x => x != null).map(x => x.trim()), declared);
   const entries = []; let errors = 0;
-  for (const row of rows.slice(start)) {
+  for (const row of logRows) {
     if (!row.length || row.every(c => c.trim() === '')) continue;
-    if ((row[0] || '').trim().startsWith('##')) break;
-    const date = parseDate((valueAt(row, iDate) ?? '').trim(), res), sOdo = num(valueAt(row, iOdo)), sVol = num(valueAt(row, iFuel));
-    const full = flag(valueAt(row, iFull)), missed = flag(valueAt(row, iMiss)), sUP = num(valueAt(row, iPrice)) ?? 0, notes = (valueAt(row, iNotes) ?? '').trim();
-    if (!date || sOdo == null || !isFinite(sOdo) || sOdo < 0 || sVol == null || !isFinite(sVol) || sVol <= 0 || !isFinite(sUP) || sUP < 0) { errors++; continue; }
-    const tOdo = convDist(sOdo, vUnit.d, tDist), tv = convVol(sVol, vUnit.v, tVol), total = sVol * sUP, tUP = tv > 0 ? total / tv : 0;
-    if (![tOdo, tv, total, tUP].every(isFinite)) { errors++; continue; }
+    const date = parseDate((valueAt(row, iDate) ?? '').trim(), res), sOdo = num(valueAt(row, iOdo), commaDec), sVol = num(valueAt(row, iFuel), commaDec);
+    const full = iFull < 0 ? true : flag(valueAt(row, iFull)), missed = flag(valueAt(row, iMiss)), notes = (valueAt(row, iNotes) ?? '').trim();
+    const rawPrice = (valueAt(row, iPrice) ?? '').trim(), pPrice = rawPrice === '' ? null : num(rawPrice, commaDec);
+    if (rawPrice !== '' && (pPrice == null || !isFinite(pPrice) || pPrice < 0)) { errors++; continue; }
+    const tOdo = sOdo != null ? convDist(sOdo, vUnit.d, tDist) : NaN, tv = sVol != null ? convVol(sVol, vUnit.v, tVol) : NaN;
+    let sUP, total, tUP;
+    if (iVolPrice >= 0) {
+      // Fuelio v8+: VolumePrice is unit price and Price (optional) is total cost.
+      const rawVP = (valueAt(row, iVolPrice) ?? '').trim(), pVP = rawVP === '' ? null : num(rawVP, commaDec);
+      if (rawVP !== '' && (pVP == null || !isFinite(pVP) || pVP < 0)) { errors++; continue; }
+      sUP = pVP ?? 0;
+      total = pPrice != null ? pPrice : (sVol != null ? sVol * sUP : NaN);
+      tUP = pVP != null ? (vUnit.v === tVol ? pVP : (tv > 0 ? (pVP * sVol) / tv : 0)) : (tv > 0 ? total / tv : 0);
+    } else {
+      // Legacy Fuelio / Fuel Metrics export: Price (optional) is unit price.
+      sUP = pPrice ?? 0;
+      total = sVol != null ? sVol * sUP : NaN;
+      tUP = tv > 0 ? total / tv : 0;
+    }
+    if (!date || sOdo == null || !isFinite(sOdo) || sOdo < 0 || sVol == null || !isFinite(sVol) || sVol <= 0 || !isFinite(sUP) || sUP < 0 || ![tOdo, tv, total, tUP].every(isFinite) || total < 0 || tUP < 0) { errors++; continue; }
     entries.push(mkEntry({ date, odometer: tOdo, volume: tv, totalCost: total, unitPrice: tUP, fullTank: full, missedPrevious: missed, notes }));
   }
   return { entries, skippedType: 0, errors, datesGuessed: res.guessed };
 }
 function mergeImported(existing, imported) {
-  const key = e => `${e.date}|${e.odometer}`, keys = new Set(existing.map(key)), merged = [...existing]; let added = 0, duplicates = 0;
+  const key = e => `${e.date}|${roundTo(e.odometer, 4)}`, keys = new Set(existing.map(key)), merged = [...existing]; let added = 0, duplicates = 0;
   for (const e of imported) { if (keys.has(key(e))) { duplicates++; continue; } keys.add(key(e)); merged.push(e); added++; }
   return { merged, added, duplicates };
 }
@@ -321,7 +376,16 @@ function buildChartData(card, filtered) {
     const g = {}; for (const it of [...wm].sort((a, b) => cmp(a[0].date, b[0].date))) (g[it[0].date.slice(0, 7)] ||= []).push(it);
     const keys = Object.keys(g).sort(), avg = card.groupBy === 'monthly-avg';
     return { labels: keys, values: keys.map(k => {
-      const items = g[k], s = sum(items, x => x[1]);
+      const items = g[k];
+      if (avg && card.metric === 'efficiency') {
+        const d = sum(items, x => x[0].distanceSinceFull || 0), v = sum(items, x => x[0].volumeSinceFull || 0);
+        return roundTo(v > 0 ? d / v : 0, 2);
+      }
+      if (avg && card.metric === 'costPerDistance') {
+        const c = sum(items, x => x[0].totalCost), d = sum(items, x => x[0].distanceSinceLast || 0);
+        return roundTo(d > 0 ? c / d : 0, 2);
+      }
+      const s = sum(items, x => x[1]);
       return roundTo(avg ? s / items.length : s, 2);
     }) };
   }
@@ -419,7 +483,7 @@ function load() {
     const vehicles = (Array.isArray(j.vehicles) ? j.vehicles : []).filter(v => v && typeof v === 'object').map(v => {
       const rawEntries = Array.isArray(v.entries) ? v.entries : [], entries = rawEntries.map(cleanEntry).filter(Boolean);
       dropped += rawEntries.length - entries.length;
-      return mkVehicle({ ...v, id: (typeof v.id === 'string' && v.id) ? v.id : uuid(), name: (typeof v.name === 'string' && v.name.trim()) ? v.name : 'My vehicle',
+      return mkVehicle({ ...v, id: (typeof v.id === 'string' && v.id) ? v.id : uuid(), name: (typeof v.name === 'string' && v.name.trim()) ? v.name.trim() : 'My vehicle',
         odometerUnit: v.odometerUnit === 'mi' ? 'mi' : 'km', volumeUnit: v.volumeUnit === 'gal' ? 'gal' : 'l',
         startingOdometer: (okNum(v.startingOdometer) && v.startingOdometer >= 0) ? v.startingOdometer : 0, lastBackup: typeof v.lastBackup === 'string' ? v.lastBackup : null,
         entries, customCards: Array.isArray(v.customCards) ? v.customCards.filter(c => c && typeof c === 'object').map(c => mkCard(c)) : defaultCards() });
@@ -435,6 +499,22 @@ function update(fn) { S = fn(S); persist(); render(); }
 const active = () => activeOf(S);
 const patchVehicle = (id, fn) => update(s => ({ ...s, vehicles: s.vehicles.map(v => v.id === id ? fn(v) : v) }));
 
+function applyVehiclePatch(x, name, odometerUnit, volumeUnit, convert) {
+  const trimmed = name.trim();
+  const nx = { ...x, name: trimmed || x.name, odometerUnit, volumeUnit };
+  if (convert) {
+    const dCh = x.odometerUnit !== odometerUnit, vCh = x.volumeUnit !== volumeUnit;
+    nx.entries = x.entries.map(e => {
+      const odometer = dCh ? roundTo(convDist(e.odometer, x.odometerUnit, odometerUnit), 6) : e.odometer;
+      const volume = vCh ? roundTo(convVol(e.volume, x.volumeUnit, volumeUnit), 6) : e.volume;
+      const unitPrice = (vCh && volume > 0) ? roundTo(e.totalCost / volume, 2) : e.unitPrice;
+      return { ...e, odometer, volume, unitPrice };
+    });
+    if (dCh) nx.startingOdometer = roundTo(convDist(x.startingOdometer || 0, x.odometerUnit, odometerUnit), 6);
+  }
+  return nx;
+}
+
 const A = {
   saveEntry(entry, isNew) { const v = active(); if (!v) return; patchVehicle(v.id, x => ({ ...x, entries: isNew ? [...x.entries, entry] : x.entries.map(e => e.id === entry.id ? entry : e) })); toast(isNew ? 'Entry added' : 'Entry updated'); },
   deleteEntry(id) { const v = active(); if (!v) return; patchVehicle(v.id, x => ({ ...x, entries: x.entries.filter(e => e.id !== id) })); toast('Entry deleted'); },
@@ -449,25 +529,28 @@ const A = {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date); if (!m || !validYMD(+m[1], +m[2], +m[3])) return 'Please choose a valid date.';
     if (date > todayISO()) return "Date can't be in the future.";
     const others = v.entries.filter(e => e.id !== excludeId);
-    const prev = others.filter(e => e.odometer < odo).sort((a, b) => b.odometer - a.odometer)[0];
+    const prev = others.filter(e => e.odometer < odo).sort((a, b) => (b.odometer - a.odometer) || cmp(b.date, a.date))[0];
     if (prev && date < prev.date) return `Date can't be before the previous entry (${fmtDate(prev.date)}, ${fmtInt(prev.odometer)} ${v.odometerUnit}). Check the date and odometer.`;
-    const next = others.filter(e => e.odometer > odo).sort((a, b) => a.odometer - b.odometer)[0];
+    const next = others.filter(e => e.odometer > odo).sort((a, b) => (a.odometer - b.odometer) || cmp(a.date, b.date))[0];
     if (next && date > next.date) return `Date can't be after the next entry (${fmtDate(next.date)}, ${fmtInt(next.odometer)} ${v.odometerUnit}). Check the date and odometer.`;
     return null;
   },
   // convert = true rewrites odometer/volume/unit price into the new units; false only changes the labels.
-  updateVehicle(name, odometerUnit, volumeUnit, convert) {
-    const v = active(); if (!v) return;
-    patchVehicle(v.id, x => {
-      const nx = { ...x, name: name.trim() ? name : x.name, odometerUnit, volumeUnit };
-      if (convert) {
-        nx.entries = x.entries.map(e => { const vol = roundTo(convVol(e.volume, x.volumeUnit, volumeUnit), 6); return { ...e, odometer: roundTo(convDist(e.odometer, x.odometerUnit, odometerUnit), 6), volume: vol, unitPrice: vol > 0 ? roundTo(e.totalCost / vol, 2) : e.unitPrice }; });
-        nx.startingOdometer = roundTo(convDist(x.startingOdometer || 0, x.odometerUnit, odometerUnit), 6);
-      }
-      return nx;
-    });
+  updateVehicle(name, odometerUnit, volumeUnit, convert, vehicleId) {
+    const id = vehicleId || (active() && active().id); if (!id) return;
+    patchVehicle(id, x => applyVehiclePatch(x, name, odometerUnit, volumeUnit, convert));
+    toast('Vehicle updated');
   },
-  updateSettings(currency, dateFormat) { update(s => ({ ...s, settings: { currency: (currency.trim() ? currency : 'BDT').toUpperCase(), dateFormat } })); toast('Settings saved'); },
+  saveSettings(vehicleId, name, odometerUnit, volumeUnit, convert, currency, dateFormat) {
+    const cur = (currency.trim() || 'BDT').toUpperCase();
+    update(s => ({
+      ...s,
+      vehicles: s.vehicles.map(v => v.id === vehicleId ? applyVehiclePatch(v, name, odometerUnit, volumeUnit, convert) : v),
+      settings: { currency: cur, dateFormat }
+    }));
+    toast('Settings saved');
+  },
+  updateSettings(currency, dateFormat) { update(s => ({ ...s, settings: { currency: (currency.trim() || 'BDT').toUpperCase(), dateFormat } })); toast('Settings saved'); },
   exported() { const v = active(); if (v) patchVehicle(v.id, x => ({ ...x, lastBackup: todayISO() })); toast('CSV exported'); }, // per vehicle: each export covers one vehicle
   importCsv(text) {
     const v = active(); if (!v) return;
@@ -478,9 +561,11 @@ const A = {
   },
   importAsNew(name, odo, vol, text) {
     const r = buildEntriesFromCsv(text, odo, vol); if (!r.entries.length) { toast('No fuel entries found in that file'); return; }
-    const v = mkVehicle({ name: name.trim() ? name : 'My vehicle', odometerUnit: odo, volumeUnit: vol, startingOdometer: Math.min(...r.entries.map(e => e.odometer)), entries: r.entries });
+    const m = mergeImported([], r.entries);
+    let minOdo = Infinity; for (const e of m.merged) if (e.odometer < minOdo) minOdo = e.odometer;
+    const v = mkVehicle({ name: name.trim() || 'My vehicle', odometerUnit: odo, volumeUnit: vol, startingOdometer: isFinite(minOdo) ? minOdo : 0, entries: m.merged });
     update(s => ({ ...s, vehicles: [...s.vehicles, v], activeVehicleId: v.id }));
-    let d = `Imported ${r.entries.length} entries`; if (r.errors) d += `, ignored ${r.errors} invalid rows`; if (r.skippedType) d += `, skipped ${r.skippedType} non-fuel rows`;
+    let d = `Imported ${m.added} entries`; if (m.duplicates) d += `, skipped ${m.duplicates} duplicates`; if (r.errors) d += `, ignored ${r.errors} invalid rows`; if (r.skippedType) d += `, skipped ${r.skippedType} non-fuel rows`;
     if (r.datesGuessed) d += '. Dates were ambiguous, read as day-month-year'; toast(d);
   },
   clearAll() { update(() => emptyState()); toast('All data cleared'); },
@@ -489,7 +574,7 @@ const A = {
   deleteCard(id) { const v = active(); if (!v) return; patchVehicle(v.id, x => ({ ...x, customCards: x.customCards.filter(k => k.id !== id) })); toast('Card removed'); },
   switchVehicle(id) { update(s => ({ ...s, activeVehicleId: id })); },
   addVehicle(name, odometerUnit, volumeUnit, startingOdometer) {
-    const v = mkVehicle({ name: name.trim() ? name : 'New vehicle', odometerUnit, volumeUnit, startingOdometer });
+    const v = mkVehicle({ name: name.trim() || 'New vehicle', odometerUnit, volumeUnit, startingOdometer });
     update(s => ({ ...s, vehicles: [...s.vehicles, v], activeVehicleId: v.id })); toast('Vehicle added');
   },
   deleteVehicle(id) {
@@ -531,17 +616,20 @@ function entrySheet(editing) {
   <div class="err" id="err" style="margin-top:4px"></div>
   <div class="row g10" style="margin-top:10px">${editing ? '<button class="btn out danger f1" id="del">Delete</button>' : ''}<button class="btn f1" id="save">Save entry</button></div>`);
   let manual = false;
-  const auto = () => { if (manual) return; const vo = num(d.$('#vol').value), c = num(d.$('#cost').value); if (vo != null && vo > 0 && c != null && c >= 0) d.$('#up').value = fmtInput(Math.round((c / vo) * 100) / 100); };
+  const auto = () => { if (manual) return; const vo = num(d.$('#vol').value), c = num(d.$('#cost').value); if (vo != null && vo > 0 && c != null && c >= 0) d.$('#up').value = fmtInput(roundTo(c / vo, 2)); };
   d.$('#vol').oninput = auto; d.$('#cost').oninput = auto; d.$('#up').oninput = e => { manual = e.target.value.trim() !== ''; };
   const setErr = m => { d.$('#err').textContent = m; };
   if (editing) d.$('#del').onclick = () => confirmDialog('Delete this entry?', 'This cannot be undone.', 'Delete', () => { A.deleteEntry(editing.id); d.close(); });
   d.$('#save').onclick = () => {
-    const date = d.$('#date').value, odo = num(d.$('#odo').value), vol = num(d.$('#vol').value), c = num(d.$('#cost').value), pup = num(d.$('#up').value);
+    const date = d.$('#date').value, odo = num(d.$('#odo').value), vol = num(d.$('#vol').value), c = num(d.$('#cost').value);
+    const rawUp = d.$('#up').value.trim(), pup = rawUp === '' ? null : num(rawUp);
     const vd = /^\d{4}-\d{2}-\d{2}$/.test(date) && validYMD(+date.slice(0, 4), +date.slice(5, 7), +date.slice(8, 10));
     if (!vd || odo == null || !isFinite(odo) || odo < 0 || vol == null || !isFinite(vol) || vol <= 0 || c == null || !isFinite(c) || c < 0) return setErr('Please enter a valid date, odometer, volume, and non-negative cost.');
     const oe = A.validateOdometer(editing && editing.id, odo); if (oe) return setErr(oe);
     const de = A.validateDate(editing && editing.id, odo, date); if (de) return setErr(de);
-    let up; if (pup == null) up = Math.round((c / vol) * 100) / 100; else { if (!isFinite(pup) || pup < 0) return setErr('Unit price must be a non-negative number.'); up = pup; }
+    let up;
+    if (rawUp === '') { up = roundTo(c / vol, 2); if (!isFinite(up) || up < 0) return setErr('Unit price must be a non-negative number.'); }
+    else { if (pup == null || !isFinite(pup) || pup < 0) return setErr('Unit price must be a non-negative number.'); up = pup; }
     A.saveEntry({ id: editing ? editing.id : uuid(), date, odometer: odo, volume: vol, totalCost: c, unitPrice: up, fullTank: d.$('#full').checked, missedPrevious: d.$('#miss').checked, notes: d.$('#notes').value.trim() }, !editing);
     d.close();
   };
@@ -555,7 +643,7 @@ function vehicleSwitcher() {
   <button class="btn tall full" id="add" style="margin-top:8px">${ic('add')}Add vehicle</button>`);
   d.el.onclick = e => {
     if (e.target === d.el) return d.close();
-    const ed = e.target.closest('[data-edit]'); if (ed) { d.close(); vehicleForm(S.vehicles.find(v => v.id === ed.dataset.edit)); return; }
+    const ed = e.target.closest('[data-edit]'); if (ed) { const v = S.vehicles.find(v => v.id === ed.dataset.edit); d.close(); if (v) vehicleForm(v); return; }
     const c = e.target.closest('[data-id]'); if (c) { A.switchVehicle(c.dataset.id); d.close(); return; }
     if (e.target.closest('#add')) { d.close(); vehicleForm(null); }
   };
@@ -572,7 +660,7 @@ function vehicleForm(existing) {
     const so = existing ? null : num(d.$('#start').value);
     if (!existing && (so == null || !isFinite(so) || so < 0)) { d.$('#err').textContent = 'Starting odometer must be a non-negative number.'; return; }
     const name = d.$('#name').value, o = d.$('#odo').value, vl = d.$('#vol').value;
-    if (existing) { applyVehicleEdit(existing, o, vl, conv => { A.switchVehicle(existing.id); A.updateVehicle(name, o, vl, conv); d.close(); }); return; }
+    if (existing) { applyVehicleEdit(existing, o, vl, conv => { A.updateVehicle(name, o, vl, conv, existing.id); d.close(); }); return; }
     A.addVehicle(name, o, vl, so); d.close();
   };
 }
@@ -606,8 +694,8 @@ function cardBuilder(existing) {
   <div class="row g10" style="margin-top:16px">${existing ? '<button class="btn out danger f1" id="del">Delete</button>' : ''}<button class="btn f1" id="save">Save card</button></div>`);
   if (existing) d.$('#del').onclick = () => confirmDialog('Remove this card?', 'You can add it again later from "Add stats card".', 'Remove', () => { A.deleteCard(existing.id); d.close(); });
   d.$('#save').onclick = () => {
-    const base = existing || mkCard({ kind: 'chart' }), title = d.$('#title').value;
-    const c = { ...base, title: title.trim() ? title : 'Untitled card' };
+    const base = existing || mkCard({ kind: 'chart' }), title = d.$('#title').value.trim();
+    const c = { ...base, title: title || 'Untitled card' };
     if (kind === 'chart') Object.assign(c, { metric: d.$('#metric').value, groupBy: d.$('#group').value, xAxis: d.$('#x').value, chartType: d.$('#type').value });
     existing ? A.updateCard(c) : A.addCard(c); d.close();
   };
@@ -628,7 +716,8 @@ async function doExport() {
   if (window.AndroidBridge) { window.AndroidBridge.saveCsv(name, csv); return; } // Android WebView wrapper: native save dialog
   try {
     const file = new File([csv], name, { type: 'text/csv' });
-    if (/iPad|iPhone|iPod/.test(navigator.userAgent) && navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file] });
+    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    if (isIOS && navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file] });
     else { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
     A.exported();
   } catch (e) { if (e && e.name === 'AbortError') return; toast("Couldn't save the CSV file"); }
@@ -642,7 +731,9 @@ let chartJobs = [];
 const effPill = (e, v) => e.qualifies ? `<div class="col end"><span class="epill">${fmtNum(e.efficiency, 2)}</span><span class="lsm faint" style="margin-top:4px">${effL(v)}</span></div>` : '';
 function homeScreen(v, D) {
   const q = D.filter(e => e.qualifies), tv = sum(D, e => e.volume), tc = sum(D, e => e.totalCost), td = sum(D, e => e.distanceSinceLast || 0);
-  const qd = sum(q, e => e.distanceSinceFull || 0), qv = sum(q, e => e.volumeSinceFull || 0), avgEff = qv > 0 ? qd / qv : null, avgCost = td > 0 ? sum(D.filter(e => e.distanceSinceLast != null), e => e.totalCost) / td : null, has = D.length > 0;
+  const qd = sum(q, e => e.distanceSinceFull || 0), qv = sum(q, e => e.volumeSinceFull || 0), avgEff = qv > 0 ? qd / qv : null;
+  const costRows = D.filter(e => e.distanceSinceLast != null && !e.missedPrevious), costDist = sum(costRows, e => e.distanceSinceLast);
+  const avgCost = costDist > 0 ? sum(costRows, e => e.totalCost) / costDist : null, has = D.length > 0;
   const ht = (label, val, unit) => `<div class="htile f1"><span>${label}</span><b>${esc(val)}${unit ? `<em>${esc(unit)}</em>` : ''}</b></div>`;
   const life = (label, val, unit, c) => `<div class="stat f1"><i style="background:${c}"></i><div class="lsm faint">${label}</div><div class="sv">${mono(val, 18, 700)}</div>${unit ? `<div class="lsm faint">${esc(unit)}</div>` : '<div style="height:14px"></div>'}</div>`;
   let h = `<div class="pad">${sectionHeader('Your fuel overview', 'A quick look at efficiency, spending and distance.')}<div style="height:16px"></div>
@@ -662,29 +753,45 @@ function latestCard(e, v) {
   ${!e.qualifies ? `<div class="bs amber" style="margin-top:12px">${esc(notCountedReason(e))}</div>` : ''}</div>`;
 }
 function monthlyInsight(D, v) {
-  const f = k => { const r = D.filter(e => e.date.slice(0, 7) === k && e.distanceSinceLast != null), d = sum(r, e => e.distanceSinceLast), c = sum(r, e => e.totalCost); return d > 0 ? c / d : null; };
+  const f = k => { const r = D.filter(e => e.date.slice(0, 7) === k && e.distanceSinceLast != null && !e.missedPrevious), d = sum(r, e => e.distanceSinceLast), c = sum(r, e => e.totalCost); return d > 0 ? c / d : null; };
   const c = f(todayISO().slice(0, 7)), p = f(minusMonths(1).slice(0, 7)); if (c == null || p == null || p === 0) return '';
   const pct = ((c - p) / p) * 100, up = pct >= 0, col = up ? CORAL : TEAL;
   return `<div class="card p14" style="margin-top:14px"><div class="row g10">${ic(up ? 'tup' : 'tdown', 24, col)}<span class="bs dim">Cost per ${v.odometerUnit} is ${up ? 'up' : 'down'} ${fmtNum(Math.abs(pct), 0)}% vs last month.</span></div></div>`;
 }
 
-function logScreen(v, D) {
-  let h = `<div class="row" style="padding:16px 18px"><div class="f1">${sectionHeader('Fuel log', 'Your fill-ups, newest first.')}${D.length ? `<div class="lm faint" style="margin-top:3px">${D.length} fill-up${D.length === 1 ? '' : 's'}</div>` : ''}</div><button class="ibtn" data-act="export" style="color:var(--dim)">${ic('down', 24)}</button></div>`;
-  if (!D.length) return h + `<div style="padding:0 18px">${emptyBox('gas', 'No fill-ups yet', 'Tap + to record your first fueling.')}</div>`;
-  const sorted = [...D].sort((a, b) => cmp(b.date, a.date) || b.odometer - a.odometer), by = {};
-  for (const e of D) (by[e.date.slice(0, 7)] ||= []).push(e);
+let logFeed = null;
+function logChunkHtml(v, sorted, totals, start, end, prevMonth) {
   const mm = (l, val, flex) => `<div class="col end" style="flex:${flex}"><span class="lsm faint">${l}</span>${mono(val, 11, 500)}</div>`;
-  h += '<div style="padding:2px 18px 96px" class="stack">'; let last = null;
-  for (const e of sorted) {
-    const g = e.date.slice(0, 7);
-    if (g !== last) { last = g; const r = by[g]; h += `<div class="row" style="padding-top:10px;margin-top:0"><span class="ll dim" style="flex:1.15">${monthGroupLabel(e.date)}</span>${mm('Fuel', `${fmtNum(sum(r, x => x.volume), 2)} ${volL(v)}`, 1)}${mm('Spent', fmtCur(sum(r, x => x.totalCost)), 1)}${mm('Distance', `${fmtNum(sum(r, x => x.distanceSinceLast || 0), 0)} ${v.odometerUnit}`, 1)}</div>`; }
-    const sv = (l, val) => `<div><div class="lsm faint">${l}</div><div style="margin-top:3px">${mono(val, 12, 500)}</div></div>`;
+  const sv = (l, val) => `<div><div class="lsm faint">${l}</div><div style="margin-top:3px">${mono(val, 12, 500)}</div></div>`;
+  let h = '', last = prevMonth;
+  for (let i = start; i < end; i++) {
+    const e = sorted[i], g = e.date.slice(0, 7);
+    if (g !== last) {
+      last = g; const t = totals[g];
+      h += `<div class="row" style="padding-top:10px;margin-top:0"><span class="ll dim" style="flex:1.15">${monthGroupLabel(e.date)}</span>${mm('Fuel', `${fmtNum(t.vol, 2)} ${volL(v)}`, 1)}${mm('Spent', fmtCur(t.cost), 1)}${mm('Distance', `${fmtNum(t.dist, 0)} ${v.odometerUnit}`, 1)}</div>`;
+    }
     h += `<div class="card p15 click entry${e.qualifies ? '' : ' warn'}" data-entry="${esc(e.id)}"><div class="row g12">${badge('gas', e.qualifies ? TEAL : AMBER)}<div class="f1"><div class="ts">${fmtDate(e.date)}</div><div class="bs dim" style="margin-top:3px">${fmtNum(e.odometer, 0)} ${v.odometerUnit} odometer</div></div>
     ${e.qualifies ? effPill(e, v) : '<span class="npill" data-badge="1">Not counted</span>'}</div>
     <div class="row between" style="margin-top:14px">${sv('Distance', e.distanceSinceLast != null ? `${fmtNum(e.distanceSinceLast, 0)} ${v.odometerUnit}` : 'Start')}${sv('Fuel', `${fmtNum(e.volume, 2)} ${volL(v)}`)}${sv('Cost', fmtCur(e.totalCost))}</div>
     ${!e.qualifies ? `<div class="bs dim" style="margin-top:10px">${esc(notCountedReason(e))}</div>` : ''}</div>`;
   }
-  return h + '</div>';
+  return { html: h, last };
+}
+function logScreen(v, D, keepCount = 0) {
+  let h = `<div class="row" style="padding:16px 18px"><div class="f1">${sectionHeader('Fuel log', 'Your fill-ups, newest first.')}${D.length ? `<div class="lm faint" style="margin-top:3px">${D.length} fill-up${D.length === 1 ? '' : 's'}</div>` : ''}</div><button class="ibtn" data-act="export" style="color:var(--dim)">${ic('down', 24)}</button></div>`;
+  if (!D.length) return h + `<div style="padding:0 18px">${emptyBox('gas', 'No fill-ups yet', 'Tap + to record your first fueling.')}</div>`;
+  const sorted = [...D].sort((a, b) => cmp(b.date, a.date) || b.odometer - a.odometer);
+  const totals = Object.create(null);
+  for (const e of D) {
+    const g = e.date.slice(0, 7);
+    let t = totals[g];
+    if (!t) t = totals[g] = { vol: 0, cost: 0, dist: 0 };
+    t.vol += e.volume; t.cost += e.totalCost; if (e.distanceSinceLast) t.dist += e.distanceSinceLast;
+  }
+  const initial = sorted.length > 120 ? Math.min(sorted.length, Math.max(100, keepCount)) : sorted.length;
+  const chunk = logChunkHtml(v, sorted, totals, 0, initial, null);
+  if (initial < sorted.length) logFeed = { v, sorted, totals, rendered: initial, last: chunk.last };
+  return h + `<div id="log-list" style="padding:2px 18px 96px" class="stack">${chunk.html}</div>`;
 }
 
 function statsScreen(v, D) {
@@ -716,7 +823,7 @@ function cardHtml(c, color, v, filtered, all) {
     body = !cells.length ? nd : `<div class="heat">${Array.from({ length: Math.ceil(cells.length / 7) }, (_, i) => `<div class="c">${cells.slice(i * 7, i * 7 + 7).map(x => `<i style="background:${al[x.level]}"></i>`).join('')}</div>`).join('')}</div><div class="bs faint" style="margin-top:6px">Darker = higher spend that week</div>`;
   } else if (c.kind === 'avgdays') {
     const a = averageDays(filtered);
-    body = a.mean == null ? nd : `${mono(`${fmtNum(a.mean, 1)} days`, 22, 600, TEAL)}<div class="bs dim" style="margin-top:4px">${a.sd < a.mean * .2 ? 'Very consistent fill-up rhythm.' : a.sd < a.mean * .5 ? 'Fairly consistent fill-up rhythm.' : 'Fill-up timing varies a fair bit.'}</div>`;
+    body = a.mean == null ? nd : `${mono(`${fmtNum(a.mean, 1)} days`, 22, 600, TEAL)}<div class="bs dim" style="margin-top:4px">${a.sd <= a.mean * .2 ? 'Very consistent fill-up rhythm.' : a.sd <= a.mean * .5 ? 'Fairly consistent fill-up rhythm.' : 'Fill-up timing varies a fair bit.'}</div>`;
   } else {
     const data = buildChartData(c, filtered);
     if (!data.values.length) body = `<div class="bs faint" style="padding:20px 0">No data matches this card's settings for the selected range.</div>`;
@@ -729,12 +836,21 @@ function cardHtml(c, color, v, filtered, all) {
   return `<div class="card"><div class="row between"><span class="ts f1 row g8"><i class="dot" style="background:${color}"></i><span class="f1">${esc(c.title)}</span></span><div class="row" style="gap:4px"><button class="ibtn" data-card-edit="${esc(c.id)}">${ic('edit', 16)}</button><button class="ibtn" data-card-del="${esc(c.id)}">${ic('del', 16)}</button></div></div><div style="height:8px"></div>${body}</div>`;
 }
 function drawCharts() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  // Two-pass: measure every canvas first, then size & draw so layout is never thrashed.
+  const items = [];
   document.querySelectorAll('canvas.chart').forEach(cv => {
     const job = chartJobs[+cv.dataset.job]; if (!job) return;
-    const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight; if (!w || !h) return; /* not laid out yet; the resize handler redraws */ cv.width = w * dpr; cv.height = h * dpr;
+    const w = cv.clientWidth, h = cv.clientHeight;
+    if (w && h) items.push({ cv, job, w, h });
+  });
+  for (const { cv, job, w, h } of items) {
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
     const g = cv.getContext('2d'); g.scale(dpr, dpr); const vals = job.values, n = vals.length, col = job.color, top0 = 16, ph = h - top0;
     // Bars start at 0; lines are fitted to their data (with padding) so small variations stay visible.
-    const mx0 = Math.max(...vals), mn0 = Math.min(...vals); let mx = mx0, mn = Math.min(0, mn0);
+    let mx0 = -Infinity, mn0 = Infinity;
+    for (let i = 0; i < n; i++) { const v = vals[i]; if (v > mx0) mx0 = v; if (v < mn0) mn0 = v; }
+    let mx = mx0, mn = Math.min(0, mn0);
     if (!job.bar) { const pd = (mx0 - mn0) * .15 || Math.abs(mx0) * .1 || 1; mx = mx0 + pd; mn = mn0 >= 0 ? Math.max(0, mn0 - pd) : mn0 - pd; }
     const rg = (mx - mn) || 1, fy = x => fmtNum(x, Math.abs(x) >= 100 ? 0 : 1);
     const X = i => n === 1 ? w / 2 : w * i / (n - 1), Y = v => top0 + ph - ((v - mn) / rg) * ph;
@@ -744,15 +860,19 @@ function drawCharts() {
     if (!job.bar) { g.textBaseline = 'bottom'; g.fillText(fy(mn), 0, h - 3); g.textBaseline = 'top'; }
     if (job.bar) {
       const slot = w / n, bw = Math.min(Math.max(slot * .55, 3), 36), gr = g.createLinearGradient(0, top0, 0, h); gr.addColorStop(0, col); gr.addColorStop(1, col + '66'); g.fillStyle = gr;
-      vals.forEach((v, i) => { const t = Y(v), x = slot * i + slot / 2 - bw / 2, bh = Math.max(h - t, 2); g.beginPath(); g.roundRect ? g.roundRect(x, t, bw, bh, [4, 4, 0, 0]) : g.rect(x, t, bw, bh); g.fill(); });
+      for (let i = 0; i < n; i++) {
+        const t = Y(vals[i]), x = slot * i + slot / 2 - bw / 2, bh = Math.max(h - t, 2);
+        if (bw <= 4 || !g.roundRect) g.fillRect(x, t, bw, bh);
+        else { g.beginPath(); g.roundRect(x, t, bw, bh, [4, 4, 0, 0]); g.fill(); }
+      }
     } else {
       const gr = g.createLinearGradient(0, top0, 0, h); gr.addColorStop(0, col + '40'); gr.addColorStop(1, col + '00');
-      g.fillStyle = gr; g.beginPath(); g.moveTo(X(0), h); vals.forEach((v, i) => g.lineTo(X(i), Y(v))); g.lineTo(X(n - 1), h); g.closePath(); g.fill();
-      g.strokeStyle = col; g.lineWidth = 2.2; g.lineJoin = 'round'; g.lineCap = 'round'; g.beginPath(); vals.forEach((v, i) => i ? g.lineTo(X(i), Y(v)) : g.moveTo(X(i), Y(v))); g.stroke();
-      if (n <= 30) { g.fillStyle = col; vals.forEach((v, i) => { g.beginPath(); g.arc(X(i), Y(v), 2.5, 0, 6.2832); g.fill(); }); }
+      g.fillStyle = gr; g.beginPath(); g.moveTo(X(0), h); for (let i = 0; i < n; i++) g.lineTo(X(i), Y(vals[i])); g.lineTo(X(n - 1), h); g.closePath(); g.fill();
+      g.strokeStyle = col; g.lineWidth = 2.2; g.lineJoin = 'round'; g.lineCap = 'round'; g.beginPath(); for (let i = 0; i < n; i++) i ? g.lineTo(X(i), Y(vals[i])) : g.moveTo(X(i), Y(vals[i])); g.stroke();
+      if (n <= 30) { g.fillStyle = col; for (let i = 0; i < n; i++) { g.beginPath(); g.arc(X(i), Y(vals[i]), 2.5, 0, 6.2832); g.fill(); } }
       g.fillStyle = '#fff'; g.strokeStyle = col; g.lineWidth = 2.5; g.beginPath(); g.arc(X(n - 1), Y(vals[n - 1]), 4.5, 0, 6.2832); g.fill(); g.stroke();
     }
-  });
+  }
 }
 
 function settingsScreen(v) {
@@ -778,18 +898,24 @@ function onboarding() {
 }
 
 /* ---------- render ---------- */
-let lastTab = null;
+let lastTab = null, lastVehicleId = null;
 function render() {
-  const v = active(), app = $('#app'), old = $('.main'), keep = old && lastTab === ui.tab ? old.scrollTop : 0;
+  const v = active(), app = $('#app'), old = $('.main'), vid = v ? v.id : null;
+  const sameView = !!(old && lastTab === ui.tab && lastVehicleId === vid);
+  const keep = sameView ? old.scrollTop : 0;
+  const oldChips = sameView && ui.tab === 'stats' ? $('.chips') : null;
+  const keepChips = oldChips ? oldChips.scrollLeft : 0;
+  const keepLogCount = sameView && ui.tab === 'log' && logFeed ? logFeed.rendered : 0;
   chartJobs = [];
+  logFeed = null;
   if (v) { const ids = S.vehicles.map(x => x.id); if (S.activeVehicleId !== v.id && ids.length) S.activeVehicleId = v.id; }
   let html;
   if (!v) {
     ui.tab = 'home';
     html = `<div class="main">${onboarding()}</div>`;
   } else {
-    const D = computeDerived(v.entries), tabLabel = TABS.find(t => t[0] === ui.tab)[1];
-    const body = ui.tab === 'home' ? homeScreen(v, D) : ui.tab === 'log' ? logScreen(v, D) : ui.tab === 'stats' ? statsScreen(v, D) : settingsScreen(v);
+    const D = ui.tab === 'settings' ? null : getDerived(v.entries), tabLabel = TABS.find(t => t[0] === ui.tab)[1];
+    const body = ui.tab === 'home' ? homeScreen(v, D) : ui.tab === 'log' ? logScreen(v, D, keepLogCount) : ui.tab === 'stats' ? statsScreen(v, D) : settingsScreen(v);
     html = `<div class="topbar"><div class="who" data-act="switcher"><div class="avatar">${ic('car', 19, '#fff')}</div>
     <div><div class="ts">${esc(v.name)}</div><div class="lsm dim" style="font-weight:500">${tabLabel}</div></div>${S.vehicles.length > 1 ? `<span style="margin-left:2px">${ic('more', 24)}</span>` : ''}</div></div>
     <div class="main">${body}</div>
@@ -797,7 +923,23 @@ function render() {
     ${(ui.tab === 'home' || ui.tab === 'log') ? `<button class="fab" data-act="add-entry">${ic('add', 24)}Add fill-up</button>` : ''}`;
   }
   app.innerHTML = html;
-  const m = $('.main'); if (m) m.scrollTop = keep; lastTab = ui.tab;
+  const m = $('.main'); if (m) m.scrollTop = keep;
+  if (keepChips) { const ch = $('.chips'); if (ch) ch.scrollLeft = keepChips; }
+  if (m && logFeed && logFeed.rendered < logFeed.sorted.length) {
+    const feed = logFeed;
+    const loadMore = () => {
+      if (logFeed !== feed || feed.rendered >= feed.sorted.length) return;
+      if (m.scrollHeight - m.scrollTop - m.clientHeight > 600) return;
+      const list = $('#log-list'); if (!list) return;
+      const next = Math.min(feed.sorted.length, feed.rendered + 100);
+      const chunk = logChunkHtml(feed.v, feed.sorted, feed.totals, feed.rendered, next, feed.last);
+      list.insertAdjacentHTML('beforeend', chunk.html);
+      feed.rendered = next; feed.last = chunk.last;
+      if (feed.rendered >= feed.sorted.length) m.removeEventListener('scroll', loadMore);
+    };
+    m.addEventListener('scroll', loadMore, { passive: true });
+  }
+  lastTab = ui.tab; lastVehicleId = vid;
   drawCharts();
 }
 
@@ -806,9 +948,9 @@ if (typeof document !== 'undefined') document.addEventListener('click', e => {
   const t = e.target;
   const tab = t.closest('[data-tab]'); if (tab) { ui.tab = tab.dataset.tab; render(); return; }
   const rg = t.closest('[data-range]'); if (rg) { ui.range = rg.dataset.range; render(); if (ui.range === 'custom') customRangeDialog(); return; }
-  const ce = t.closest('[data-card-edit]'); if (ce) { const v = active(); cardBuilder(v.customCards.find(c => c.id === ce.dataset.cardEdit)); return; }
+  const ce = t.closest('[data-card-edit]'); if (ce) { const v = active(), c = v && v.customCards.find(c => c.id === ce.dataset.cardEdit); if (c) cardBuilder(c); return; }
   const cd = t.closest('[data-card-del]'); if (cd) { const cid = cd.dataset.cardDel; confirmDialog('Remove this card?', 'You can add it again later from "Add stats card".', 'Remove', () => A.deleteCard(cid)); return; }
-  const en = t.closest('[data-entry]'); if (en) { entrySheet(active().entries.find(x => x.id === en.dataset.entry)); return; }
+  const en = t.closest('[data-entry]'); if (en) { const v = active(), x = v && v.entries.find(x => x.id === en.dataset.entry); if (x) entrySheet(x); return; }
   const a = t.closest('[data-act]'); if (!a) return;
   switch (a.dataset.act) {
     case 'switcher': vehicleSwitcher(); break;
@@ -821,11 +963,12 @@ if (typeof document !== 'undefined') document.addEventListener('click', e => {
     case 'range-dialog': customRangeDialog(); break;
     case 'add-card': addCardSheet(); break;
     case 'save-settings': {
-      const v = active(), nm = $('#s-name').value, od = $('#s-odo').value, vl = $('#s-vol').value, cu = $('#s-cur').value, fm = $('#s-fmt').value;
+      const v = active(); if (!v) break;
+      const nm = $('#s-name').value, od = $('#s-odo').value, vl = $('#s-vol').value, cu = $('#s-cur').value, fm = $('#s-fmt').value;
       if (!nm.trim()) { toast("Vehicle name can't be empty"); break; }
-      applyVehicleEdit(v, od, vl, conv => { A.updateVehicle(nm, od, vl, conv); A.updateSettings(cu, fm); }); break;
+      applyVehicleEdit(v, od, vl, conv => A.saveSettings(v.id, nm, od, vl, conv, cu, fm)); break;
     }
-    case 'del-vehicle': { const v = active(); confirmDialog(`Delete ${v.name}?`, 'This deletes the vehicle and every fuel entry stored under it. This cannot be undone.', 'Delete', () => A.deleteVehicle(v.id)); break; }
+    case 'del-vehicle': { const v = active(); if (!v) break; confirmDialog(`Delete ${v.name}?`, 'This deletes the vehicle and every fuel entry stored under it. This cannot be undone.', 'Delete', () => A.deleteVehicle(v.id)); break; }
     case 'clear': confirmDialog('Clear all data?', 'Every vehicle and every logged entry will be removed from this device. This cannot be undone.', 'Clear everything', () => A.clearAll()); break;
   }
 });
@@ -844,7 +987,7 @@ function boot() {
       p ? A.importAsNew(p[0], p[1], p[2], text) : A.importCsv(text);
     } catch (e) { toast("Couldn't read the selected CSV file"); }
   });
-  let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (ui.tab === 'stats') render(); }, 150); });
+  let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (ui.tab === 'stats') drawCharts(); }, 150); });
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   render();
   // Web replacement for the weekly Android backup notification: an in-app nudge on launch.
@@ -855,4 +998,4 @@ function boot() {
   }
 }
 if (typeof window !== 'undefined') boot();
-if (typeof module !== 'undefined') module.exports = { computeDerived, buildEntriesFromCsv, csvExport, mergeImported, demoState, yearOverYear, weeklyHeat, averageDays, buildChartData, resolveDates, parseDate };
+if (typeof module !== 'undefined') module.exports = { computeDerived, notCountedReason, buildEntriesFromCsv, csvExport, mergeImported, demoState, yearOverYear, weeklyHeat, averageDays, buildChartData, resolveDates, parseDate, num };

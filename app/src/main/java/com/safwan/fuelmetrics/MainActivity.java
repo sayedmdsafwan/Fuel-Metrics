@@ -35,6 +35,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 
 /**
  * Single-activity Android host for Fuel Metrics (Java 17, minSdk 24, targetSdk 37).
@@ -64,6 +65,8 @@ public class MainActivity extends ComponentActivity {
 
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
+    private boolean pageLoaded;
+    private final ArrayDeque<String> pendingJs = new ArrayDeque<>();
 
     // CSV import: system file picker requested by <input type="file">.
     private final ActivityResultLauncher<Intent> chooser = registerForActivityResult(
@@ -77,15 +80,16 @@ public class MainActivity extends ComponentActivity {
 
     // CSV export: system "save as" dialog.
     private final ActivityResultLauncher<String> saver = registerForActivityResult(
-            new ActivityResultContracts.CreateDocument("text/csv"), uri -> {
+            new ActivityResultContracts.CreateDocument("text/csv"), uri -> new Thread(() -> {
                 byte[] data = readPendingCsv();
                 pendingCsvFile().delete();
                 if (uri == null) return; // user cancelled
                 boolean ok = false;
                 if (data != null) {
-                    try (OutputStream os = getContentResolver().openOutputStream(uri)) {
+                    try (OutputStream os = openCsvOutputStream(uri)) {
                         if (os != null) {
                             os.write(data);
+                            os.flush();
                             ok = true;
                         }
                     } catch (Exception ignored) { }
@@ -94,8 +98,17 @@ public class MainActivity extends ComponentActivity {
                     // The picker has already created an empty file; don't leave it behind.
                     try { DocumentsContract.deleteDocument(getContentResolver(), uri); } catch (Exception ignored) { }
                 }
-                js(ok ? "A.exported()" : "toast(\"Couldn't save the CSV file\")");
-            });
+                final boolean saved = ok;
+                runOnUiThread(() -> js(saved ? "A.exported()" : "toast(\"Couldn't save the CSV file\")"));
+            }, "csv-export").start());
+
+    private OutputStream openCsvOutputStream(Uri uri) throws IOException {
+        try {
+            return getContentResolver().openOutputStream(uri, "wt");
+        } catch (UnsupportedOperationException | IllegalArgumentException e) {
+            return getContentResolver().openOutputStream(uri, "w");
+        }
+    }
 
     private File pendingCsvFile() {
         return new File(getCacheDir(), PENDING_CSV);
@@ -137,7 +150,25 @@ public class MainActivity extends ComponentActivity {
     }
 
     private void js(String code) {
-        if (web != null) web.evaluateJavascript(code, null);
+        if (web == null) return;
+        if (!pageLoaded) {
+            pendingJs.addLast(code);
+            return;
+        }
+        web.evaluateJavascript(code, null);
+    }
+
+    private void destroyWebView() {
+        pageLoaded = false;
+        pendingJs.clear();
+        if (web == null) return;
+        WebView w = web;
+        web = null;
+        w.removeJavascriptInterface("AndroidBridge");
+        if (w.getParent() instanceof ViewGroup) {
+            ((ViewGroup) w.getParent()).removeView(w);
+        }
+        w.destroy();
     }
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
@@ -184,11 +215,20 @@ public class MainActivity extends ComponentActivity {
                 return !request.getUrl().toString().startsWith("file:///android_asset/");
             }
 
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                pageLoaded = true;
+                while (!pendingJs.isEmpty() && web != null) {
+                    web.evaluateJavascript(pendingJs.removeFirst(), null);
+                }
+            }
+
             // The renderer was killed (normally low memory). Without this override the whole app dies.
             // All data is in localStorage, so rebuilding the activity with a fresh WebView loses nothing.
             @Override
             public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
                 if (detail.didCrash()) return false; // a real renderer crash: don't mask it
+                destroyWebView();
                 recreate();
                 return true;
             }
@@ -219,7 +259,7 @@ public class MainActivity extends ComponentActivity {
                 }
                 web.evaluateJavascript(
                         "(function(){try{return window.handleBack?window.handleBack():false}catch(e){return false}})()",
-                        value -> { if (!"true".equals(value)) finish(); });
+                        value -> { if (!"true".equals(value) && !isFinishing()) finish(); });
             }
         });
 
@@ -247,11 +287,7 @@ public class MainActivity extends ComponentActivity {
 
     @Override
     protected void onDestroy() {
-        if (web != null) {
-            ((ViewGroup) web.getParent()).removeView(web);
-            web.destroy();
-            web = null;
-        }
+        destroyWebView();
         super.onDestroy();
     }
 }

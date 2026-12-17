@@ -14,11 +14,11 @@ Fuel Metrics is a **100% offline, zero-permission** hybrid Android app + install
 - **Android Shell:** Java 17, single `ComponentActivity` (`MainActivity.java`) hosting a hardened `WebView`. `minSdk 24`, `compileSdk 37`, `targetSdk 37`.
 - **Web Frontend:** Pure HTML5/CSS3/Vanilla JS (`app/src/main/assets/`) with bundled Manrope font and plain Canvas 2D charts. Zero frameworks, zero CDNs, zero build step.
 - **Persistence:** `localStorage` key `fuel_log_state`.
-- **Zero-Permission SAF Bridge:** CSV export uses `window.AndroidBridge.saveCsv(name, csv)` → Android `CreateDocument("text/csv")`. In browsers/iOS PWA, falls back to Share Sheet / file download.
+- **Zero-Permission SAF Bridge:** CSV export uses `window.AndroidBridge.saveCsv(name, csv)` → Android `CreateDocument("text/csv")` written on a background thread (`"wt"` with `"w"` fallback) and queued via `pendingJs` until `onPageFinished` so exports survive process death. In browsers/iOS & iPadOS PWA, falls back to Share Sheet / file download.
 - **Efficiency Math Invariant (`computeDerived`):**
   - Entries are sorted by odometer (tie-broken by date).
-  - Efficiency only counts for a **full tank** following another **full tank** with no `missedPrevious` break in between.
-  - Partial fills in between are accumulated into `volumeSinceFull` so aggregate averages (`sum(distanceSinceFull) / sum(volumeSinceFull)`) stay mathematically honest.
+  - Efficiency only counts for a **full tank** following another **full tank** with no `missedPrevious` break in between (including same-odometer top-ups following a partial fill).
+  - Partial fills in between are accumulated into `volumeSinceFull` so aggregate and `monthly-avg` averages (`sum(distanceSinceFull) / sum(volumeSinceFull)` and `sum(totalCost) / sum(distanceSinceLast)` excluding `missedPrevious`) stay mathematically honest.
 - **PWA Install Pill Invariant:** Shown **only on mobile** (Android Chrome 1-tap `beforeinstallprompt` / iOS Safari *Share → Add to Home Screen*), never on desktop, never in standalone/installed mode, dismissible per session via `×`.
 
 ---
