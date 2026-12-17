@@ -1,4 +1,16 @@
-const CACHE_NAME = 'fuel-metrics-pwa-v1.3.3';
+/**
+ * Fuel Metrics — PWA Service Worker
+ *
+ * Caching strategy:
+ * - Pre-caches all core shell assets on `install` and activates immediately (`skipWaiting`).
+ * - Navigation requests: Network-First with offline fallback to cached `./index.html`.
+ * - Static assets: Cache-First with background cache fill on cache miss.
+ *
+ * Maintenance invariant:
+ * Always bump `CACHE_NAME` whenever any file in `docs/` changes so returning PWA
+ * users automatically evict stale caches on next visit.
+ */
+const CACHE_NAME = 'fuel-metrics-pwa-v1.3.4';
 const ASSETS = [
   './',
   './index.html',

@@ -1,5 +1,17 @@
 'use strict';
-/* Fuel Metrics – web port. Logic mirrors the Kotlin app (model, csv, stats). Data stays in localStorage. */
+/**
+ * Fuel Metrics — Core Application Logic (Vanilla JS, zero dependencies).
+ *
+ * Mirroring contract:
+ *   This file (`app/src/main/assets/app.js`) is bundled in the Android APK and mirrored
+ *   to `docs/app.js` for the GitHub Pages PWA (https://sayedmdsafwan.github.io/Fuel-Metrics/).
+ *   Whenever you edit this file, mirror the changes to `docs/app.js` and bump `CACHE_NAME`
+ *   in `docs/sw.js`. Pure math/CSV functions are exported at the bottom for Node unit tests.
+ *
+ * Persistence: All state lives locally in `localStorage` under `fuel_log_state`.
+ * Native bridge: Calls `window.AndroidBridge.saveCsv(name, csv)` inside the APK, falling
+ *                back to Web Share / Blob download in mobile and desktop browsers.
+ */
 const KEY = 'fuel_log_state';
 const TEAL = '#1F4E89', CORAL = '#C0432E', AMBER = '#B7791F', PURPLE = '#0F766E', FAINT = '#8F9AB0';
 const CARD_COLORS = [TEAL, CORAL, AMBER, PURPLE];

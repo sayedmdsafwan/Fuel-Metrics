@@ -36,7 +36,24 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 
-/** Hosts the bundled web app (assets/index.html) in a WebView. Data lives in the WebView's localStorage. */
+/**
+ * Single-activity Android host for Fuel Metrics (Java 17, minSdk 24, targetSdk 37).
+ *
+ * <p>Architecture & Invariants:
+ * <ul>
+ *   <li><b>100% Offline / 0 Permissions:</b> Loads {@code file:///android_asset/index.html} and
+ *       stores all fuel logs in WebView {@code localStorage} ({@code fuel_log_state}).</li>
+ *   <li><b>SAF CSV Bridge ({@code window.AndroidBridge.saveCsv}):</b> Stages CSV bytes in
+ *       {@link #getCacheDir()} before launching {@code CreateDocument("text/csv")} so exports
+ *       survive process death while the system picker is open.</li>
+ *   <li><b>API 35–37 Edge-to-Edge:</b> Applies {@code systemBars | displayCutout | ime} insets
+ *       directly on the root container so headers, bottom sheets, and inputs never overlap bars.</li>
+ *   <li><b>Back Navigation:</b> Delegates back presses to {@code window.handleBack()} to dismiss
+ *       open modals/sheets or return to Home before exiting.</li>
+ * </ul>
+ *
+ * <p>See {@code AGENTS.md} for build, signing, and {@code assets/ <-> docs/} PWA sync rules.
+ */
 public class MainActivity extends ComponentActivity {
 
     private static final String START_URL = "file:///android_asset/index.html";

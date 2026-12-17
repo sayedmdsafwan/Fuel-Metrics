@@ -222,9 +222,10 @@ Fuel Metrics/
 │       │   ├── app.js                 # State, calculations, CSV, charts, screens
 │       │   └── fonts/manrope.woff2    # Bundled font
 │       └── res/                       # App name, theme, colours, launcher icons
+├── docs/                              # Mirrored GitHub Pages PWA (index.html, app.js, sw.js, manifest)
 ├── gradle/wrapper/                    # Gradle wrapper
 ├── build.gradle, settings.gradle, gradle.properties
-├── CONTRIBUTING.md · LICENSE · README.md
+├── AGENTS.md · CONTRIBUTING.md · LICENSE · README.md
 ```
 
 Inside `app.js`, roughly in order: utilities, data model, efficiency engine
@@ -334,6 +335,8 @@ Contributions on any of these are welcome:
 Bug reports, ideas and pull requests are very welcome — please read
 [CONTRIBUTING.md](CONTRIBUTING.md) first. The short version: keep it offline,
 dependency-free and data-safe.
+
+> **For Developers & AI Agents:** See [`AGENTS.md`](./AGENTS.md) for the complete architecture map, `assets/ ↔ docs/` PWA mirroring rules, unified `SafwanApps` release signing workflow, and verification checklist.
 
 ## 📄 License
 
