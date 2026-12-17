@@ -4,25 +4,26 @@
 
 **Know what every fill-up actually costs you.**
 
-<img alt="Platform" src="https://img.shields.io/badge/platform-Android-3DDC84?style=flat-square&logo=android&logoColor=white">
+<img alt="Platform" src="https://img.shields.io/badge/platform-Android%20%26%20iOS%20(PWA)-3DDC84?style=flat-square&logo=android&logoColor=white">
 <img alt="min SDK" src="https://img.shields.io/badge/min%20SDK-24%20(Android%207.0)-2F6F4E?style=flat-square">
+<img alt="target SDK" src="https://img.shields.io/badge/target%20SDK-37%20(Android%2017)-1F4E89?style=flat-square">
 <img alt="License" src="https://img.shields.io/badge/license-MIT-1F4E89?style=flat-square">
 <img alt="Offline" src="https://img.shields.io/badge/works-100%25%20offline-8C8371?style=flat-square">
 <img alt="Latest release" src="https://img.shields.io/github/v/release/sayedmdsafwan/Fuel-Metrics?style=flat-square&color=1F4E89">
 
 <br><br>
 
-<a href="https://github.com/sayedmdsafwan/Fuel-Metrics/releases/latest/download/FuelMetrics-release.apk">
-  <img alt="Download the latest APK" src="https://img.shields.io/badge/%E2%AC%87%20Download%20APK-1F4E89?style=for-the-badge&logo=android&logoColor=white" height="42">
+<a href="https://sayedmdsafwan.github.io/Fuel-Metrics/">
+  <img alt="Open Web App (iPhone & Android)" src="https://img.shields.io/badge/%F0%9F%8C%90%20Open%20Web%20App%20(iPhone%20%26%20Android)-2F6F4E?style=for-the-badge" height="42">
 </a>
 &nbsp;&nbsp;
-<a href="https://sayedmdsafwan.github.io/Fuel-Metrics/">
-  <img alt="Open Web App (PWA)" src="https://img.shields.io/badge/%F0%9F%8C%90%20Open%20Web%20App%20(PWA)-2F6F4E?style=for-the-badge&logo=googlechrome&logoColor=white" height="42">
+<a href="https://github.com/sayedmdsafwan/Fuel-Metrics/releases/latest/download/FuelMetrics-release.apk">
+  <img alt="Download Android APK" src="https://img.shields.io/badge/%E2%AC%87%20Download%20APK-1F4E89?style=for-the-badge&logo=android&logoColor=white" height="42">
 </a>
 
 <br>
 
-[Open Web App (PWA)](https://sayedmdsafwan.github.io/Fuel-Metrics/) · [All releases](https://github.com/sayedmdsafwan/Fuel-Metrics/releases) · [Report a bug](https://github.com/sayedmdsafwan/Fuel-Metrics/issues) · [Contributing](CONTRIBUTING.md)
+[🏠 Safwan Apps Homepage](https://sayedmdsafwan.github.io/) · [🌐 Direct App Page (PWA)](https://sayedmdsafwan.github.io/Fuel-Metrics/) · [All releases](https://github.com/sayedmdsafwan/Fuel-Metrics/releases) · [Report a bug](https://github.com/sayedmdsafwan/Fuel-Metrics/issues) · [Contributing](CONTRIBUTING.md)
 
 </div>
 
@@ -45,16 +46,20 @@ cannot send your data anywhere, because it never gets the permission to.
 
 ## 📲 Install
 
-### Option 1: Android APK (Signed Release)
+Browse all apps on the **[Safwan Apps Homepage](https://sayedmdsafwan.github.io/)**, or open Fuel Metrics directly below:
+
+### Option 1: Installable Web App — iPhone & Android (Zero Warnings)
+- **Direct link:** [https://sayedmdsafwan.github.io/Fuel-Metrics/](https://sayedmdsafwan.github.io/Fuel-Metrics/)
+- **Android (Chrome):** Open the link and tap **Install App** at the bottom for a 1-tap home-screen install.
+- **iPhone / iPad (Safari):** Open the link, tap **Share → Add to Home Screen** — runs full-screen and offline with native Share Sheet CSV export.
+
+### Option 2: Native Android APK (Signed Release)
 1. Open the [latest signed release APK](https://github.com/sayedmdsafwan/Fuel-Metrics/releases/latest/download/FuelMetrics-release.apk) on your Android phone.
 2. Open the downloaded file. If Android asks, allow **Install unknown apps** for your browser or file manager.
 3. Tap **Install**, then open **Fuel Metrics**.
 
 > This is a signed release build using the unified SafwanApps release certificate.
 > The app has no permissions, no internet access, and the full source is right here.
-
-### Option 2: Installable Web App (PWA)
-Open [Fuel Metrics Web App](https://sayedmdsafwan.github.io/Fuel-Metrics/) directly in any mobile or desktop browser and tap the **Install App** button at the bottom to install it offline on your home screen.
 
 ## 🚗 Features
 
@@ -197,7 +202,7 @@ files up to 10 MB are accepted.
 | Font | [Manrope](https://fonts.google.com/specimen/Manrope) variable font, bundled (SIL Open Font License 1.1) |
 | Storage | `localStorage` (state key `fuel_log_state`) |
 | Build | Gradle 8.14.5, Android Gradle Plugin 8.10 |
-| Android | `minSdk 24` (7.0), `targetSdk` / `compileSdk` 36 |
+| Android | `minSdk 24` (7.0), `targetSdk` / `compileSdk` 37 (Android 17) |
 | Libraries | `androidx.core`, `androidx.activity` only |
 
 ## 📂 Project layout
@@ -231,7 +236,7 @@ handling, boot.
 ## 🛠 Build and run
 
 **Requirements:** [Android Studio](https://developer.android.com/studio) (recent stable
-release), JDK 17 (the embedded JDK works), Android SDK Platform 36.
+release), JDK 17 (the embedded JDK works), Android SDK Platform 37.
 
 ```bash
 git clone https://github.com/sayedmdsafwan/Fuel-Metrics.git
@@ -338,5 +343,5 @@ separately under the SIL Open Font License 1.1.
 ---
 
 <div align="center">
-<sub>Created by <strong>Md. Safwan</strong> · Also on GitHub: <a href="https://github.com/sayedmdsafwan/SafwanExp">Safwan Exp</a> · <a href="https://github.com/sayedmdsafwan/SalatTime">Salat Time</a></sub>
+<sub>Created by <strong>Md. Safwan</strong> · <a href="https://sayedmdsafwan.github.io/"><strong>Safwan Apps Hub</strong></a> · <a href="https://github.com/sayedmdsafwan/HifzQuran">Hafezi Quran</a> · <a href="https://github.com/sayedmdsafwan/SalatTime">Salat Time</a> · <a href="https://github.com/sayedmdsafwan/QuranKPI">Quran KPI</a> · <a href="https://github.com/sayedmdsafwan/SafwanExp">Safwan Exp</a></sub>
 </div>
